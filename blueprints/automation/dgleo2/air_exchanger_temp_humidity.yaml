@@ -208,10 +208,10 @@ variables:
     {% endif %}
 
   manual_window_active: >
-    {{ manual_is_on and manual_elapsed_minutes < off_delay_minutes }}
+    {{ manual_is_on and (manual_elapsed_minutes | float(default=0)) < (off_delay_minutes | float(default=0)) }}
 
   manual_window_expired: >
-    {{ manual_is_on and manual_elapsed_minutes >= off_delay_minutes }}
+    {{ manual_is_on and (manual_elapsed_minutes | float(default=0)) >= (off_delay_minutes | float(default=0)) }}
 
   status_message: >
     {% set o = 'n/a' if outdoor_temp is none else ('%.1f' | format(outdoor_temp)) %}
