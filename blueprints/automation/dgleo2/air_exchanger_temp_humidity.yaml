@@ -118,8 +118,7 @@ blueprint:
           step: 1
           unit_of_measurement: "min"
 
-mode: queued
-max: 20
+mode: restart
 
 trigger:
   - platform: state
@@ -181,6 +180,22 @@ variables:
     {{ (not temp_rule) and (not rapid_rise_rule)
        and humidity_now is not none and humidity_now <= humidity_low }}
 
+  manual_is_on: >
+    {{ is_state(manual_run_request, 'on') }}
+
+  manual_elapsed_minutes: >
+    {% if manual_is_on %}
+      {{ (as_timestamp(now()) - as_timestamp(states[manual_run_request].last_changed)) / 60 }}
+    {% else %}
+      0
+    {% endif %}
+
+  manual_window_active: >
+    {{ manual_is_on and manual_elapsed_minutes < off_delay_minutes }}
+
+  manual_window_expired: >
+    {{ manual_is_on and manual_elapsed_minutes >= off_delay_minutes }}
+
   status_message: >
     {% set o = 'n/a' if outdoor_temp is none else ('%.1f' | format(outdoor_temp)) %}
     {% set i = 'n/a' if indoor_max is none else ('%.1f' | format(indoor_max)) %}
@@ -188,18 +203,16 @@ variables:
     {% set r = 'n/a' if humidity_rate is none else ('%.2f' | format(humidity_rate)) %}
     Outdoor={{ o }}°C, IndoorMax={{ i }}°C, Humidity={{ h }}%, Rise={{ r }}%/min,
     temp_rule={{ temp_rule }}, high_humidity={{ humidity_high_rule }},
-    rapid_rise={{ rapid_rise_rule }}, turn_on_needed={{ turn_on_needed }}, turn_off_needed={{ turn_off_needed }}
+    rapid_rise={{ rapid_rise_rule }}, turn_on_needed={{ turn_on_needed }}, turn_off_needed={{ turn_off_needed }},
+    manual_on={{ manual_is_on }}, manual_elapsed_min={{ '%.2f' | format(manual_elapsed_minutes) }}
 
 action:
   - choose:
       - alias: Manual run request
         conditions:
           - condition: template
-            value_template: "{{ trigger.entity_id == manual_run_request }}"
+            value_template: "{{ manual_window_active }}"
         sequence:
-          - service: input_boolean.turn_off
-            target:
-              entity_id: !input manual_run_request
           - service: homeassistant.turn_on
             target:
               entity_id: !input air_exchanger_entity
@@ -208,10 +221,17 @@ action:
               name: Air Exchanger Controller
               entity_id: !input air_exchanger_entity
               message: >
-                Manual run requested. Running for off-delay window ({{ off_delay_minutes }} min).
+                Manual run active for off-delay window ({{ off_delay_minutes }} min).
                 {{ status_message }}
-          - delay:
-              minutes: !input off_delay_minutes
+
+      - alias: Manual run expired
+        conditions:
+          - condition: template
+            value_template: "{{ manual_window_expired }}"
+        sequence:
+          - service: input_boolean.turn_off
+            target:
+              entity_id: !input manual_run_request
           - service: homeassistant.turn_off
             target:
               entity_id: !input air_exchanger_entity
@@ -220,11 +240,11 @@ action:
               name: Air Exchanger Controller
               entity_id: !input air_exchanger_entity
               message: >
-                Manual off-delay window ended. Turned OFF.
+                Manual off-delay window ended. Turned OFF and reset manual trigger.
 
       - conditions:
           - condition: template
-            value_template: "{{ turn_on_needed }}"
+            value_template: "{{ (not manual_is_on) and turn_on_needed }}"
         sequence:
           - service: homeassistant.turn_on
             target:
@@ -238,7 +258,7 @@ action:
 
       - conditions:
           - condition: template
-            value_template: "{{ turn_off_needed }}"
+            value_template: "{{ (not manual_is_on) and turn_off_needed }}"
         sequence:
           - delay:
               minutes: !input off_delay_minutes
