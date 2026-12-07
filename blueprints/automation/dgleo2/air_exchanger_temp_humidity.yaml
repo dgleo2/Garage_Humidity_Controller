@@ -5,10 +5,12 @@ blueprint:
     - Outdoor vs indoor temperature logic
     - Humidity high/low thresholds
     - Rapid humidity rise (via derivative sensor)
+    - Optional manual run request for the configured off-delay window
   domain: automation
   input:
     air_exchanger_entity:
       name: Air Exchanger Entity
+      description: The switch or fan entity that powers the air exchanger.
       selector:
         entity:
           domain:
@@ -17,13 +19,16 @@ blueprint:
 
     outdoor_temp_sensor:
       name: Outdoor Temperature Sensor
+      description: Outdoor air temperature used by temperature-based ventilation logic.
       selector:
         entity:
           domain: sensor
 
     indoor_temp_sensors:
       name: Indoor Temperature Sensor(s)
-      description: Select one or more indoor temperature sensors.
+      description: >
+        One or more indoor temperature sensors (garage + adjacent spaces if desired).
+        The highest valid reading is used for comparison against outdoor temperature.
       selector:
         entity:
           domain: sensor
@@ -31,19 +36,36 @@ blueprint:
 
     humidity_sensor:
       name: Garage Humidity Sensor
+      description: Relative humidity sensor used for high/low threshold control.
       selector:
         entity:
           domain: sensor
 
     humidity_derivative_sensor:
       name: Humidity Derivative Sensor (%/min)
-      description: Create a Derivative helper from your humidity sensor.
+      description: >
+        Derivative helper (rate of humidity change) built from the humidity sensor.
+        Used to detect rapid humidity increases.
       selector:
         entity:
           domain: sensor
 
+    manual_run_request:
+      name: Manual Run Request (input_boolean)
+      description: >
+        Optional manual trigger helper. Turn this ON in the UI to force the air exchanger
+        ON, then the automation will apply the same configured Off Delay logic before turning
+        it back OFF (unless automatic ON conditions are still true). The helper is reset to OFF
+        automatically after being used.
+      selector:
+        entity:
+          domain: input_boolean
+
     outdoor_temp_enable:
       name: Outdoor Temp Enable (°C)
+      description: >
+        Outdoor temperature must be above this value before the temperature rule can enable
+        ventilation.
       default: 15
       selector:
         number:
@@ -54,6 +76,7 @@ blueprint:
 
     humidity_low:
       name: Humidity Low Threshold (%)
+      description: Turn-off humidity threshold (with hysteresis) when other ON rules are false.
       default: 45
       selector:
         number:
@@ -64,6 +87,7 @@ blueprint:
 
     humidity_high:
       name: Humidity High Threshold (%)
+      description: Turn-on humidity threshold.
       default: 55
       selector:
         number:
@@ -74,6 +98,7 @@ blueprint:
 
     humidity_rise_threshold:
       name: Rapid Humidity Rise Threshold (%/min)
+      description: Turn-on threshold for humidity rise rate from the derivative sensor.
       default: 1.0
       selector:
         number:
@@ -84,6 +109,8 @@ blueprint:
 
     off_delay_minutes:
       name: Off Delay (minutes)
+      description: >
+        Delay before turning OFF once off conditions are met. Also used for manual run duration.
       default: 3
       selector:
         number:
@@ -103,6 +130,9 @@ trigger:
     entity_id: !input humidity_sensor
   - platform: state
     entity_id: !input humidity_derivative_sensor
+  - platform: state
+    entity_id: !input manual_run_request
+    to: "on"
   - platform: time_pattern
     minutes: "/2"
 
@@ -112,10 +142,12 @@ variables:
   indoor_temp_sensors: !input indoor_temp_sensors
   humidity_sensor: !input humidity_sensor
   humidity_derivative_sensor: !input humidity_derivative_sensor
+  manual_run_request: !input manual_run_request
   outdoor_temp_enable: !input outdoor_temp_enable
   humidity_low: !input humidity_low
   humidity_high: !input humidity_high
   humidity_rise_threshold: !input humidity_rise_threshold
+  off_delay_minutes: !input off_delay_minutes
 
   outdoor_temp: "{{ states(outdoor_temp_sensor) | float(default=none) }}"
   humidity_now: "{{ states(humidity_sensor) | float(default=none) }}"
@@ -149,8 +181,63 @@ variables:
     {{ (not temp_rule) and (not rapid_rise_rule)
        and humidity_now is not none and humidity_now <= humidity_low }}
 
+  status_message: >
+    {% set o = 'n/a' if outdoor_temp is none else ('%.1f' | format(outdoor_temp)) %}
+    {% set i = 'n/a' if indoor_max is none else ('%.1f' | format(indoor_max)) %}
+    {% set h = 'n/a' if humidity_now is none else ('%.1f' | format(humidity_now)) %}
+    {% set r = 'n/a' if humidity_rate is none else ('%.2f' | format(humidity_rate)) %}
+    Outdoor={{ o }}°C, IndoorMax={{ i }}°C, Humidity={{ h }}%, Rise={{ r }}%/min,
+    temp_rule={{ temp_rule }}, high_humidity={{ humidity_high_rule }},
+    rapid_rise={{ rapid_rise_rule }}, turn_on_needed={{ turn_on_needed }}, turn_off_needed={{ turn_off_needed }}
+
 action:
   - choose:
+      - alias: Manual run request
+        conditions:
+          - condition: template
+            value_template: "{{ trigger.entity_id == manual_run_request }}"
+        sequence:
+          - service: input_boolean.turn_off
+            target:
+              entity_id: !input manual_run_request
+          - service: homeassistant.turn_on
+            target:
+              entity_id: !input air_exchanger_entity
+          - service: logbook.log
+            data:
+              name: Air Exchanger Controller
+              entity_id: !input air_exchanger_entity
+              message: >
+                Manual run requested. Running for off-delay window ({{ off_delay_minutes }} min).
+                {{ status_message }}
+          - delay:
+              minutes: !input off_delay_minutes
+          - condition: template
+            value_template: >
+              {% set o = states(outdoor_temp_sensor) | float(default=none) %}
+              {% set h = states(humidity_sensor) | float(default=none) %}
+              {% set r = states(humidity_derivative_sensor) | float(default=none) %}
+              {% set ns = namespace(vals=[]) %}
+              {% for e in expand(indoor_temp_sensors) %}
+                {% set v = states(e.entity_id) | float(default=none) %}
+                {% if v is not none %}
+                  {% set ns.vals = ns.vals + [v] %}
+                {% endif %}
+              {% endfor %}
+              {% set i_max = ns.vals | max if ns.vals | count > 0 else none %}
+              {% set t_rule = o is not none and i_max is not none and o > outdoor_temp_enable and o > i_max %}
+              {% set rise = r is not none and r >= humidity_rise_threshold %}
+              {{ (not t_rule) and (not rise) and h is not none and h <= humidity_low }}
+          - service: homeassistant.turn_off
+            target:
+              entity_id: !input air_exchanger_entity
+          - service: logbook.log
+            data:
+              name: Air Exchanger Controller
+              entity_id: !input air_exchanger_entity
+              message: >
+                Manual off-delay window ended and OFF conditions still met. Turned OFF.
+
       - conditions:
           - condition: template
             value_template: "{{ turn_on_needed }}"
@@ -158,6 +245,12 @@ action:
           - service: homeassistant.turn_on
             target:
               entity_id: !input air_exchanger_entity
+          - service: logbook.log
+            data:
+              name: Air Exchanger Controller
+              entity_id: !input air_exchanger_entity
+              message: >
+                Automatic turn ON. {{ status_message }}
 
       - conditions:
           - condition: template
@@ -184,3 +277,9 @@ action:
           - service: homeassistant.turn_off
             target:
               entity_id: !input air_exchanger_entity
+          - service: logbook.log
+            data:
+              name: Air Exchanger Controller
+              entity_id: !input air_exchanger_entity
+              message: >
+                Automatic turn OFF after delay. {{ status_message }}
