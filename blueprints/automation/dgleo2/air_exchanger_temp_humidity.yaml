@@ -132,6 +132,25 @@ trigger:
   - platform: state
     entity_id: !input manual_run_request
     to: "on"
+  - platform: template
+    id: off_ready
+    value_template: >
+      {% set o = states(outdoor_temp_sensor) | float(default=none) %}
+      {% set h = states(humidity_sensor) | float(default=none) %}
+      {% set r = states(humidity_derivative_sensor) | float(default=none) %}
+      {% set ns = namespace(vals=[]) %}
+      {% for e in expand(indoor_temp_sensors) %}
+        {% set v = states(e.entity_id) | float(default=none) %}
+        {% if v is not none %}
+          {% set ns.vals = ns.vals + [v] %}
+        {% endif %}
+      {% endfor %}
+      {% set i_max = ns.vals | max if ns.vals | count > 0 else none %}
+      {% set t_rule = o is not none and i_max is not none and o > outdoor_temp_enable and o > i_max %}
+      {% set rise = r is not none and r >= humidity_rise_threshold %}
+      {{ (not t_rule) and (not rise) and h is not none and h <= humidity_low }}
+    for:
+      minutes: !input off_delay_minutes
   - platform: time_pattern
     minutes: "/2"
 
@@ -203,8 +222,7 @@ variables:
     {% set r = 'n/a' if humidity_rate is none else ('%.2f' | format(humidity_rate)) %}
     Outdoor={{ o }}°C, IndoorMax={{ i }}°C, Humidity={{ h }}%, Rise={{ r }}%/min,
     temp_rule={{ temp_rule }}, high_humidity={{ humidity_high_rule }},
-    rapid_rise={{ rapid_rise_rule }}, turn_on_needed={{ turn_on_needed }}, turn_off_needed={{ turn_off_needed }},
-    manual_on={{ manual_is_on }}, manual_elapsed_min={{ '%.2f' | format(manual_elapsed_minutes) }}
+    rapid_rise={{ rapid_rise_rule }}, manual_on={{ manual_is_on }}, manual_elapsed_min={{ '%.2f' | format(manual_elapsed_minutes) }}
 
 action:
   - choose:
@@ -258,26 +276,8 @@ action:
 
       - conditions:
           - condition: template
-            value_template: "{{ (not manual_is_on) and turn_off_needed }}"
+            value_template: "{{ (not manual_is_on) and trigger.id == 'off_ready' }}"
         sequence:
-          - delay:
-              minutes: !input off_delay_minutes
-          - condition: template
-            value_template: >
-              {% set o = states(outdoor_temp_sensor) | float(default=none) %}
-              {% set h = states(humidity_sensor) | float(default=none) %}
-              {% set r = states(humidity_derivative_sensor) | float(default=none) %}
-              {% set ns = namespace(vals=[]) %}
-              {% for e in expand(indoor_temp_sensors) %}
-                {% set v = states(e.entity_id) | float(default=none) %}
-                {% if v is not none %}
-                  {% set ns.vals = ns.vals + [v] %}
-                {% endif %}
-              {% endfor %}
-              {% set i_max = ns.vals | max if ns.vals | count > 0 else none %}
-              {% set t_rule = o is not none and i_max is not none and o > outdoor_temp_enable and o > i_max %}
-              {% set rise = r is not none and r >= humidity_rise_threshold %}
-              {{ (not t_rule) and (not rise) and h is not none and h <= humidity_low }}
           - service: homeassistant.turn_off
             target:
               entity_id: !input air_exchanger_entity
