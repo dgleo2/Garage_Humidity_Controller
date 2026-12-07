@@ -54,9 +54,8 @@ blueprint:
       name: Manual Run Request (input_boolean)
       description: >
         Optional manual trigger helper. Turn this ON in the UI to force the air exchanger
-        ON, then the automation will apply the same configured Off Delay logic before turning
-        it back OFF (unless automatic ON conditions are still true). The helper is reset to OFF
-        automatically after being used.
+        ON, then the automation will run for the configured Off Delay duration and turn it OFF.
+        The helper is reset to OFF automatically after being used.
       selector:
         entity:
           domain: input_boolean
@@ -119,7 +118,8 @@ blueprint:
           step: 1
           unit_of_measurement: "min"
 
-mode: restart
+mode: queued
+max: 20
 
 trigger:
   - platform: state
@@ -212,22 +212,6 @@ action:
                 {{ status_message }}
           - delay:
               minutes: !input off_delay_minutes
-          - condition: template
-            value_template: >
-              {% set o = states(outdoor_temp_sensor) | float(default=none) %}
-              {% set h = states(humidity_sensor) | float(default=none) %}
-              {% set r = states(humidity_derivative_sensor) | float(default=none) %}
-              {% set ns = namespace(vals=[]) %}
-              {% for e in expand(indoor_temp_sensors) %}
-                {% set v = states(e.entity_id) | float(default=none) %}
-                {% if v is not none %}
-                  {% set ns.vals = ns.vals + [v] %}
-                {% endif %}
-              {% endfor %}
-              {% set i_max = ns.vals | max if ns.vals | count > 0 else none %}
-              {% set t_rule = o is not none and i_max is not none and o > outdoor_temp_enable and o > i_max %}
-              {% set rise = r is not none and r >= humidity_rise_threshold %}
-              {{ (not t_rule) and (not rise) and h is not none and h <= humidity_low }}
           - service: homeassistant.turn_off
             target:
               entity_id: !input air_exchanger_entity
@@ -236,7 +220,7 @@ action:
               name: Air Exchanger Controller
               entity_id: !input air_exchanger_entity
               message: >
-                Manual off-delay window ended and OFF conditions still met. Turned OFF.
+                Manual off-delay window ended. Turned OFF.
 
       - conditions:
           - condition: template
