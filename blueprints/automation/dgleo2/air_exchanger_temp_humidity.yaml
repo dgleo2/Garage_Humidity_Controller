@@ -130,7 +130,15 @@ trigger:
   - platform: state
     entity_id: !input humidity_derivative_sensor
   - platform: state
+    id: manual_request
     entity_id: !input manual_run_request
+    to: "on"
+  - platform: state
+    id: manual_expired
+    entity_id: !input manual_run_request
+    to: "on"
+    for:
+      minutes: !input off_delay_minutes
   - platform: template
     id: off_ready
     value_template: >
@@ -150,8 +158,6 @@ trigger:
       {{ (not t_rule) and (not rise) and h is not none and h <= humidity_low }}
     for:
       minutes: !input off_delay_minutes
-
-
 variables:
   air_exchanger_entity: !input air_exchanger_entity
   outdoor_temp_sensor: !input outdoor_temp_sensor
@@ -200,19 +206,6 @@ variables:
   manual_is_on: >
     {{ is_state(manual_run_request, 'on') }}
 
-  manual_elapsed_minutes: >
-    {% if manual_is_on %}
-      {{ (as_timestamp(now()) - as_timestamp(states[manual_run_request].last_changed)) / 60 }}
-    {% else %}
-      0
-    {% endif %}
-
-  manual_window_active: >
-    {{ manual_is_on and (manual_elapsed_minutes | float(default=0)) < (off_delay_minutes | float(default=0)) }}
-
-  manual_window_expired: >
-    {{ manual_is_on and (manual_elapsed_minutes | float(default=0)) >= (off_delay_minutes | float(default=0)) }}
-
   status_message: >
     {% set o = 'n/a' if outdoor_temp is none else ('%.1f' | format(outdoor_temp)) %}
     {% set i = 'n/a' if indoor_max is none else ('%.1f' | format(indoor_max)) %}
@@ -220,14 +213,14 @@ variables:
     {% set r = 'n/a' if humidity_rate is none else ('%.2f' | format(humidity_rate)) %}
     Outdoor={{ o }}°C, IndoorMax={{ i }}°C, Humidity={{ h }}%, Rise={{ r }}%/min,
     temp_rule={{ temp_rule }}, high_humidity={{ humidity_high_rule }},
-    rapid_rise={{ rapid_rise_rule }}, manual_on={{ manual_is_on }}, manual_elapsed_min={{ '%.2f' | format(manual_elapsed_minutes) }}
+    rapid_rise={{ rapid_rise_rule }}, manual_on={{ manual_is_on }}
 
 action:
   - choose:
       - alias: Manual run request
         conditions:
           - condition: template
-            value_template: "{{ trigger.entity_id == manual_run_request or manual_window_active }}"
+            value_template: "{{ trigger.id == 'manual_request' }}"
         sequence:
           - service: homeassistant.turn_on
             target:
@@ -243,7 +236,7 @@ action:
       - alias: Manual run expired
         conditions:
           - condition: template
-            value_template: "{{ manual_window_expired }}"
+            value_template: "{{ trigger.id == 'manual_expired' }}"
         sequence:
           - service: input_boolean.turn_off
             target:
