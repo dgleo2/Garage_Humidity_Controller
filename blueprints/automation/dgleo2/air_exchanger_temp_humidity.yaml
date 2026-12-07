@@ -141,6 +141,11 @@ trigger:
       minutes: !input off_delay_minutes
   - platform: template
     id: off_ready
+    entity_id:
+      - !input outdoor_temp_sensor
+      - !input humidity_sensor
+      - !input humidity_derivative_sensor
+      - !input indoor_temp_sensors
     value_template: >
       {% set o = states(outdoor_temp_sensor) | float(default=none) %}
       {% set h = states(humidity_sensor) | float(default=none) %}
