@@ -152,6 +152,7 @@ trigger:
     for:
       minutes: !input off_delay_minutes
 
+
 variables:
   air_exchanger_entity: !input air_exchanger_entity
   outdoor_temp_sensor: !input outdoor_temp_sensor
@@ -227,7 +228,7 @@ action:
       - alias: Manual run request
         conditions:
           - condition: template
-            value_template: "{{ manual_window_active }}"
+            value_template: "{{ trigger.entity_id == manual_run_request or manual_window_active }}"
         sequence:
           - service: homeassistant.turn_on
             target:
