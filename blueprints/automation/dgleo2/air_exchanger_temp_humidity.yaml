@@ -131,7 +131,6 @@ trigger:
     entity_id: !input humidity_derivative_sensor
   - platform: state
     entity_id: !input manual_run_request
-    to: "on"
   - platform: template
     id: off_ready
     value_template: >
