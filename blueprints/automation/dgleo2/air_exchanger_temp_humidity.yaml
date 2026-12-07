@@ -151,8 +151,6 @@ trigger:
       {{ (not t_rule) and (not rise) and h is not none and h <= humidity_low }}
     for:
       minutes: !input off_delay_minutes
-  - platform: time_pattern
-    minutes: "/2"
 
 variables:
   air_exchanger_entity: !input air_exchanger_entity
